@@ -165,3 +165,5 @@ CardClassification/data
 .pkl
 outputs
 catboost_info
+.npy
+CardClassification/fold_datasets
