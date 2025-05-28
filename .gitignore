@@ -167,3 +167,5 @@ outputs
 catboost_info
 .npy
 CardClassification/fold_datasets
+ensemble_results
+dataset

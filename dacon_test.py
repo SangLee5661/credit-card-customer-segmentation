@@ -10,7 +10,7 @@ from CardClassification.data import Dataset, AugmentedDataset
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description='Dacon Test Data Prediction')
+    parser = argparse.ArgumentParser(description='Dacon Test Data Prediction with Stacking Model')
 
     # 데이터 설정
     parser.add_argument('--use_augmented', action='store_true', default=True,
@@ -30,17 +30,13 @@ def parse_args():
                         default="CardClassification/dataset/card_test_submission.csv",
                         help='Path to submission format file')
 
-    # 모델 설정
-    parser.add_argument('--model_dir', type=str, default="./outputs",
-                        help='Directory containing trained models')
-    parser.add_argument('--n_folds', type=int, default=10,
-                        help='Number of folds used in training')
-    parser.add_argument('--models', nargs='+',
-                        default=["xgb", "lgbm", "cat"],
-                        help='Model types to use for prediction')
+    # 스태킹 모델 설정
+    parser.add_argument('--stacking_model_path', type=str,
+                        default="./ensemble_results/trained_models/stacking_ensemble.pkl",
+                        help='Path to trained stacking model')
 
     # 출력 설정
-    parser.add_argument('--output_path', type=str, default="./test_submit.csv",
+    parser.add_argument('--output_path', type=str, default="./test_submit_stacking.csv",
                         help='Output submission file path')
 
     return parser.parse_args()
@@ -294,68 +290,45 @@ def preprocess_test_data(X_test, reference_info):
 
     return X_test
 
-def ensemble_predict(X_test, model_dir, model_types, n_folds):
-    """앙상블 예측"""
+
+def stacking_predict(X_test, stacking_model_path):
+    """스태킹 모델로 예측"""
     print("\n" + "=" * 60)
-    print("🤖 앙상블 예측")
+    print("🏗️ 스태킹 모델 예측")
     print("=" * 60)
 
-    estimators = []
-    missing_models = []
+    # 스태킹 모델 로드
+    if not os.path.exists(stacking_model_path):
+        raise FileNotFoundError(f"❌ 스태킹 모델 파일을 찾을 수 없습니다: {stacking_model_path}")
 
-    # 모델 로드
-    for model_type in model_types:
-        for fold in range(1, n_folds + 1):
-            model_path = os.path.join(model_dir, f"{model_type}_fold{fold}.pkl")
-            if os.path.exists(model_path):
-                try:
-                    model = joblib.load(model_path)
-                    estimators.append((f"{model_type}_{fold}", model))
-                except Exception as e:
-                    print(f"❌ {model_type}_fold{fold} 로드 실패: {e}")
-                    missing_models.append(model_path)
-            else:
-                print(f"❌ {model_path} not found")
-                missing_models.append(model_path)
+    try:
+        stacking_model = joblib.load(stacking_model_path)
+        print(f"✅ 스태킹 모델 로드: {stacking_model_path}")
+    except Exception as e:
+        raise RuntimeError(f"❌ 스태킹 모델 로드 실패: {e}")
 
-    if not estimators:
-        raise ValueError("❌ 로드된 모델이 없습니다.")
+    # 예측 수행
+    try:
+        print("🔮 스태킹 모델 예측 수행 중...")
 
-    print(f"✅ {len(estimators)}개 모델 로드 완료")
-    if missing_models:
-        print(f"⚠️ {len(missing_models)}개 모델 누락")
+        # 확률 예측
+        if hasattr(stacking_model, "predict_proba"):
+            probabilities = stacking_model.predict_proba(X_test)
+            y_pred = np.argmax(probabilities, axis=1)
+            print("✅ 확률 예측 완료")
+        else:
+            # 클래스 예측만 가능한 경우
+            y_pred = stacking_model.predict(X_test)
+            probabilities = None
+            print("✅ 클래스 예측 완료")
 
-    # 소프트 보팅 예측
-    probas = []
-    failed_models = []
+        print(f"✅ 예측 완료: {len(y_pred)}개 샘플")
+        print(f"📊 예측 분포: {dict(zip(*np.unique(y_pred, return_counts=True)))}")
 
-    for name, model in estimators:
-        try:
-            if hasattr(model, "predict_proba"):
-                proba = model.predict_proba(X_test)
-                probas.append(proba)
-            else:
-                print(f"⚠️ {name}: predict_proba 미지원")
-                # predict 사용하여 one-hot 변환
-                pred = model.predict(X_test)
-                n_classes = len(np.unique(pred))
-                proba = np.zeros((len(pred), n_classes))
-                proba[np.arange(len(pred)), pred] = 1.0
-                probas.append(proba)
-        except Exception as e:
-            print(f"❌ {name} 예측 실패: {str(e)}")
-            failed_models.append(name)
+        return y_pred, probabilities
 
-    if not probas:
-        raise ValueError("❌ 예측 가능한 모델이 없습니다.")
-
-    print(f"✅ {len(probas)}개 모델로 예측 완료 (실패: {len(failed_models)}개)")
-
-    # 평균 확률 및 최종 예측
-    avg_proba = np.mean(probas, axis=0)
-    y_pred = np.argmax(avg_proba, axis=1)
-
-    return y_pred, avg_proba
+    except Exception as e:
+        raise RuntimeError(f"❌ 스태킹 모델 예측 실패: {e}")
 
 
 def create_submission(ids, y_pred, reference_info, output_path):
@@ -405,10 +378,10 @@ def main():
     args = parse_args()
     set_seed(42)
 
-    print("🚀 Dacon Test Data Prediction")
+    print("🚀 Dacon Test Data Prediction with Stacking Model")
     print(f"📊 Use Augmented Reference: {args.use_augmented}")
     print(f"📁 Test Data: {args.test_path}")
-    print(f"🤖 Models: {args.models}")
+    print(f"🏗️ Stacking Model: {args.stacking_model_path}")
 
     try:
         # 1. 훈련 데이터 참조 정보 로드
@@ -427,21 +400,24 @@ def main():
         # 4. 전처리
         X_test = preprocess_test_data(X_test, reference_info)
 
-        # 5. 앙상블 예측
-        y_pred, avg_proba = ensemble_predict(
-            X_test, args.model_dir, args.models, args.n_folds
-        )
+        # 5. 스태킹 모델 예측
+        y_pred, probabilities = stacking_predict(X_test, args.stacking_model_path)
 
         # 6. 제출 파일 생성
         submission = create_submission(ids, y_pred, reference_info, args.output_path)
 
-        # 7. 예측 확률 저장 (선택적)
-        proba_df = pd.DataFrame(avg_proba, columns=[f'prob_class_{i}' for i in range(avg_proba.shape[1])])
-        proba_df['ID'] = ids
-        proba_df.to_csv(args.output_path.replace('.csv', '_probabilities.csv'), index=False)
+        # 7. 예측 확률 저장 (가능한 경우)
+        if probabilities is not None:
+            proba_df = pd.DataFrame(
+                probabilities,
+                columns=[f'prob_class_{i}' for i in range(probabilities.shape[1])]
+            )
+            proba_df['ID'] = ids
+            proba_output = args.output_path.replace('.csv', '_stacking_probabilities.csv')
+            proba_df.to_csv(proba_output, index=False)
+            print(f"\n💾 예측 확률 저장: {proba_output}")
 
-        print(f"\n💾 예측 확률 저장: {args.output_path.replace('.csv', '_probabilities.csv')}")
-        print("✅ 예측 완료!")
+        print("\n🎉 스태킹 모델 예측 완료!")
 
         return submission
 
