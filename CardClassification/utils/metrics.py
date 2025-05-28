@@ -1,6 +1,6 @@
 from sklearn.metrics import f1_score, accuracy_score, classification_report, confusion_matrix
 
-def evaluate_metrics(y_true, y_pred, average='weight', verbose=True):
+def evaluate_metrics(y_true, y_pred, average='macro', verbose=True):
     acc = accuracy_score(y_true, y_pred)
     f1 = f1_score(y_true, y_pred, average=average)
     report = classification_report(y_true, y_pred, output_dict=True)

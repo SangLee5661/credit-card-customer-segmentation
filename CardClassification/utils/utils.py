@@ -5,7 +5,7 @@ import matplotlib.pyplot as plt
 import koreanize_matplotlib
 import seaborn as sns
 from scipy.stats import pearsonr
-
+from sklearn.utils.class_weight import compute_class_weight
 
 def set_seed(seed = 42):
     random.seed(seed)  # Python random seed 고정
@@ -189,3 +189,8 @@ def deep_analysis_correlations(corr_df, threshold=0.3):
 
 
 
+def compute_class_weight_dict(y):
+    """클래스별 가중치 딕셔너리 반환"""
+    classes = np.unique(y)
+    weights = compute_class_weight(class_weight='balanced', classes=classes, y=y)
+    return dict(zip(classes, weights))

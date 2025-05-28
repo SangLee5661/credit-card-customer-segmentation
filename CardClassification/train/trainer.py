@@ -5,8 +5,8 @@ class Trainer:
     def __init__(self, model):
         self.model = model
 
-    def train(self, X_train, y_train):
-        self.model.fit(X_train, y_train)
+    def train(self, X_train, y_train, sample_weight=None):
+        self.model.fit(X_train, y_train, sample_weight=sample_weight)
 
     def evaluate(self, X_val, y_val):
         y_pred = self.model.predict(X_val)
