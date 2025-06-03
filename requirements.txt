@@ -1,0 +1,14 @@
+catboost==1.2.8
+imbalanced_learn==0.12.4
+imblearn==0.0
+joblib==1.4.2
+koreanize_matplotlib==0.1.1
+lightgbm==4.6.0
+matplotlib==3.10.3
+numpy==2.2.6
+optuna==4.3.0
+pandas==2.2.3
+scikit_learn==1.6.1
+scipy==1.15.3
+seaborn==0.13.2
+xgboost==3.0.2

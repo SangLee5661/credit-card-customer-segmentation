@@ -4,6 +4,7 @@ from .utils import (
     deep_analysis_correlations,
     set_seed,
     compute_class_weight_dict,
+    plot_confusion_matrix
 )
 
 __all__ = [
@@ -11,7 +12,8 @@ __all__ = [
     'visualize_cross_correlation',
     'deep_analysis_correlations',
     'set_seed',
-    'compute_class_weight_dict'
+    'compute_class_weight_dict',
+    'plot_confusion_matrix'
 ]
 
 from .metrics import evaluate_metrics

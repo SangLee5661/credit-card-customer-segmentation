@@ -1,430 +1,219 @@
-import os
-import sys
-import argparse
-import joblib
-import numpy as np
-import pandas as pd
-from sklearn.preprocessing import LabelEncoder
-from CardClassification.utils import set_seed
-from CardClassification.data import Dataset, AugmentedDataset
+# ──────────────────────────────────────────────────────────────────────────────
+#  Inference‑only script for multi-preprocessing stacking ensemble
+#  ▸ load *pre‑trained* models from different preprocessing methods
+#  ▸ read their weights from respective weight files
+#  ▸ align test data features for each preprocessing method
+#  ▸ predict by weight‑averaged soft‑proba across all models
+#  ▸ map numeric class {0‑4} → alphabetical {a‑e}
+# ──────────────────────────────────────────────────────────────────────────────
 
+import os, argparse, warnings, joblib, pickle
+import numpy as np, pandas as pd
+from CardClassification.utils import set_seed
+from CardClassification.data import AugmentedDataset
+
+warnings.filterwarnings("ignore")
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# CLI
+# ═════════════════════════════════════════════════════════════════════════════
 
 def parse_args():
-    parser = argparse.ArgumentParser(description='Dacon Test Data Prediction with Stacking Model')
-
-    # 데이터 설정
-    parser.add_argument('--use_augmented', action='store_true', default=True,
-                        help='Use augmented dataset for reference')
-    parser.add_argument('--csv_path', type=str,
-                        default="CardClassification/dataset/final_train.csv",
-                        help='Path to original training CSV file')
-    parser.add_argument('--fold_dir', type=str,
-                        default="./CardClassification/fold_datasets",
-                        help='Path to augmented fold datasets')
-
-    # 테스트 데이터 설정
-    parser.add_argument('--test_path', type=str,
-                        default="CardClassification/dataset/card_test_remove.csv",
-                        help='Path to test data')
-    parser.add_argument('--submission_format', type=str,
-                        default="CardClassification/dataset/card_test_submission.csv",
-                        help='Path to submission format file')
-
-    # 스태킹 모델 설정
-    parser.add_argument('--stacking_model_path', type=str,
-                        default="./ensemble_results/trained_models/stacking_ensemble.pkl",
-                        help='Path to trained stacking model')
-
-    # 출력 설정
-    parser.add_argument('--output_path', type=str, default="./test_submit_stacking.csv",
-                        help='Output submission file path')
-
-    return parser.parse_args()
+    p = argparse.ArgumentParser("Multi-preprocessing stacking ensemble inference")
+    p.add_argument("--test_csv", default=r"./CardClassification/dataset/card_test_remove.csv")
+    p.add_argument("--base_fold_dir", default=r"./CardClassification/fold_datasets")
+    p.add_argument("--models_base_dir", default=r"./stacking_results")
+    p.add_argument("--output_csv", default=r"./stacking_results/pred_submission.csv")
+    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--preproc_types", nargs='+', default=['timeseries', 'lifecycle', 'point'],
+                   help="List of preprocessing types to use")
+    return p.parse_args()
 
 
-def load_training_reference(use_augmented, csv_path, fold_dir):
-    """훈련 데이터 참조 정보 로드"""
-    print("=" * 60)
-    print("📋 훈련 데이터 참조 정보 로드")
-    print("=" * 60)
+# ═════════════════════════════════════════════════════════════════════════════
+# utilities
+# ═════════════════════════════════════════════════════════════════════════════
 
-    if use_augmented:
-        print("🎯 Augmented Dataset Mode")
+def load_models(models_dir, preproc_type):
+    """특정 전처리 방식의 모델 로드"""
+    preproc_model_dir = os.path.join(models_dir, preproc_type, "models")
+    if not os.path.exists(preproc_model_dir):
+        print(f"Warning: Model directory not found for {preproc_type}: {preproc_model_dir}")
+        return []
+
+    model_files = sorted([f for f in os.listdir(preproc_model_dir) if f.startswith("stack_fold_")])
+    models = []
+
+    for f in model_files:
         try:
-            ads = AugmentedDataset(fold_dir=fold_dir)
-
-            # 첫 번째 폴드에서 특성 정보 가져오기
-            fold_data = ads.load_fold_data(1)
-            n_features = fold_data['X_train_aug'].shape[1]
-
-            # 원본 훈련 데이터에서 특성 이름 가져오기
-            train_df = pd.read_csv(csv_path)
-            feature_cols = [col for col in train_df.columns if col != "Segment"]
-
-            # 타겟 정보
-            target_values = train_df["Segment"].unique()
-
-            # 스케일러 로드
-            scaler_path = os.path.join(fold_dir, 'scaler.pkl')
-            if os.path.exists(scaler_path):
-                with open(scaler_path, 'rb') as f:
-                    import pickle
-                    scaler = pickle.load(f)
-                print(f"✅ 스케일러 로드: {scaler_path}")
-            else:
-                print(f"⚠️ 스케일러 파일 없음: {scaler_path}")
-                scaler = None
-
-            print(f"✅ 증강된 데이터셋 참조 완료")
-            print(f"   특성 수: {n_features}")
-            print(f"   타겟 클래스: {sorted(target_values)}")
-
-            return {
-                'feature_cols': feature_cols,
-                'target_values': target_values,
-                'n_features': n_features,
-                'scaler': scaler,
-                'train_df': train_df
-            }
-
+            model = joblib.load(os.path.join(preproc_model_dir, f))
+            models.append(model)
         except Exception as e:
-            print(f"❌ 증강된 데이터셋 로드 실패: {e}")
-            print("📦 원본 데이터셋으로 대체...")
-            use_augmented = False
+            print(f"Error loading model {f} for {preproc_type}: {e}")
 
-    if not use_augmented:
-        print("🎯 Original Dataset Mode")
-        train_df = pd.read_csv(csv_path)
-        feature_cols = [col for col in train_df.columns if col != "Segment"]
-        target_values = train_df["Segment"].unique()
-
-        # 기존 스케일러 로드 시도
-        scaler_path = "scaler.pkl"
-        if os.path.exists(scaler_path):
-            scaler = joblib.load(scaler_path)
-            print(f"✅ 스케일러 로드: {scaler_path}")
-        else:
-            print(f"⚠️ 스케일러 파일 없음: {scaler_path}")
-            scaler = None
-
-        print(f"✅ 원본 데이터셋 참조 완료")
-        print(f"   데이터 크기: {train_df.shape}")
-        print(f"   특성 수: {len(feature_cols)}")
-        print(f"   타겟 분포:\n{train_df['Segment'].value_counts()}")
-
-        return {
-            'feature_cols': feature_cols,
-            'target_values': target_values,
-            'n_features': len(feature_cols),
-            'scaler': scaler,
-            'train_df': train_df
-        }
+    print(f"✔  loaded {len(models)} stacking models for {preproc_type}")
+    return models
 
 
-def load_test_data(test_path, submission_format_path):
-    """테스트 데이터 로드"""
-    print("\n" + "=" * 60)
-    print("📥 테스트 데이터 로드")
-    print("=" * 60)
-
-    if not os.path.exists(test_path):
-        raise FileNotFoundError(f"❌ 테스트 파일을 찾을 수 없습니다: {test_path}")
-
-    test_data = pd.read_csv(test_path)
-    print(f"✅ 테스트 데이터 크기: {test_data.shape}")
-
-    # ID 컬럼 확인
-    if "ID" not in test_data.columns:
-        raise ValueError("❌ ID 컬럼이 없습니다.")
-
-    ids = test_data["ID"].copy()
-    print(f"✅ 총 ID 수: {len(ids)}")
-
-    # 제출 형식 확인
-    if os.path.exists(submission_format_path):
-        submission_format = pd.read_csv(submission_format_path)
-        print(f"✅ 제출 형식 파일 로드: {submission_format.shape}")
-        print(f"✅ 제출 형식 컬럼: {list(submission_format.columns)}")
-    else:
-        print(f"⚠️ 제출 형식 파일 없음: {submission_format_path}")
-        submission_format = None
-
-    return test_data, ids, submission_format
-
-
-def match_features(test_data, reference_info):
-    """특성 매칭 및 전처리"""
-    print("\n" + "=" * 60)
-    print("🎯 특성 매칭 및 전처리")
-    print("=" * 60)
-
-    train_df = reference_info['train_df']
-    feature_cols = reference_info['feature_cols']
-
-    # 테스트 데이터 특성 추출
-    test_feature_cols = [col for col in test_data.columns if col != "ID"]
-    train_features = set(feature_cols)
-    test_features = set(test_feature_cols)
-
-    # 특성 매칭 분석
-    matched_cols = train_features & test_features
-    missing_cols = train_features - test_features
-    extra_cols = test_features - train_features
-
-    print(f"✅ 훈련 데이터 특성: {len(train_features)}개")
-    print(f"✅ 테스트 데이터 특성: {len(test_features)}개")
-    print(f"✅ 매칭된 컬럼: {len(matched_cols)}개")
-    print(f"⚠️ 누락된 컬럼: {len(missing_cols)}개")
-    print(f"ℹ️ 추가 컬럼: {len(extra_cols)}개")
-
-    if missing_cols:
-        print(f"\n누락된 컬럼 (처음 10개):")
-        for col in list(missing_cols)[:10]:
-            print(f"  - {col}")
-        if len(missing_cols) > 10:
-            print(f"  ... 외 {len(missing_cols) - 10}개 더")
-
-    if extra_cols:
-        print(f"\n추가 컬럼 (처음 10개):")
-        for col in list(extra_cols)[:10]:
-            print(f"  - {col}")
-        if len(extra_cols) > 10:
-            print(f"  ... 외 {len(extra_cols) - 10}개 더")
-
-    # 데이터 준비
-    if len(matched_cols) == len(train_features):
-        print(f"\n✅ 완전 매칭! 훈련 데이터와 동일한 {len(feature_cols)}개 컬럼 사용")
-        X_test = test_data[feature_cols].copy()
-    else:
-        print(f"\n⚠️ 부분 매칭: {len(matched_cols)}개 컬럼만 사용")
-        matched_feature_list = [col for col in feature_cols if col in matched_cols]
-        X_test = test_data[matched_feature_list].copy()
-
-        # 누락된 컬럼은 0으로 채움
-        for col in missing_cols:
-            X_test[col] = 0
-            print(f"  - {col}: 0으로 채움")
-
-        # 훈련 데이터 순서로 재정렬
-        X_test = X_test[feature_cols]
-
-    return X_test
-
-
-def preprocess_test_data(X_test, reference_info):
-    """테스트 데이터 전처리"""
-    print("\n" + "=" * 60)
-    print("🔄 테스트 데이터 전처리")
-    print("=" * 60)
-
-    train_df = reference_info['train_df']
-    feature_cols = reference_info['feature_cols']
-    n_features = reference_info['n_features']  # 폴드 데이터의 특성 수
-
-    print(f"✅ 원본 테스트 데이터 shape: {X_test.shape}")
-
-    # 1. '연령' 컬럼 레이블 인코딩 처리
-    if '연령' in X_test.columns:
-        print(f"🔄 '연령' 컬럼 레이블 인코딩 처리")
-        le_age = LabelEncoder()
-        X_test['연령'] = le_age.fit_transform(X_test['연령'].astype(str))
-
-    # 2. Object 타입 컬럼 식별 및 처리
-    object_cols = X_test.select_dtypes(include='object').columns.tolist()
-    if '연령' in object_cols:
-        object_cols.remove('연령')  # '연령'은 이미 처리했으므로 제외
-
-    # 나머지 object 타입 컬럼 삭제
-    if object_cols:
-        print(f"🔄 Object 타입 컬럼 {len(object_cols)}개 삭제: {object_cols}")
-        X_test = X_test.drop(columns=object_cols)
-
-    # 결측치 처리 (중앙값 사용)
-    X_test = X_test.fillna(X_test.median(numeric_only=True))
-
-    print(f"✅ 전처리 후 테스트 데이터 shape: {X_test.shape}")
-
-    # 3. 폴드 데이터 컬럼 수와 일치하는지 확인
-    if X_test.shape[1] != n_features:
-        print(f"⚠️ 컬럼 수 불일치! 테스트: {X_test.shape[1]}, 폴드 데이터: {n_features}")
-
-        if X_test.shape[1] > n_features:
-            print(f"🔧 컬럼 수가 많아 조정합니다: {X_test.shape[1]} → {n_features}")
-            # 중요도가 낮은 컬럼부터 제거 (간단한 방법으로 뒤쪽 컬럼부터 제거)
-            excess_cols = X_test.columns[n_features:]
-            X_test = X_test.drop(columns=excess_cols)
-        else:
-            print(f"🔧 컬럼 수가 부족하여 0으로 채웁니다: {X_test.shape[1]} → {n_features}")
-            # 부족한 컬럼 수만큼 0으로 채운 컬럼 추가
-            missing_cols = n_features - X_test.shape[1]
-            for i in range(missing_cols):
-                X_test[f'added_col_{i}'] = 0
-
-        print(f"🔧 조정 후 X_test shape: {X_test.shape}")
-    else:
-        print(f"✅ 컬럼 수 일치: {X_test.shape[1]} = {n_features}")
-
-    # 스케일링 적용
-    scaler = reference_info['scaler']
-    if scaler is not None:
-        print(f"\n🧪 스케일링 적용")
-
-        # pandas DataFrame을 numpy array로 변환
-        if hasattr(X_test, 'values'):
-            X_test_array = X_test.values
-        else:
-            X_test_array = np.array(X_test)
-
-        # 스케일러 적용
-        X_test = scaler.transform(X_test_array)
-        print("✅ StandardScaler 적용 완료")
-    else:
-        print("\n⚠️ 스케일러가 없어 스케일링을 건너뜁니다.")
-        # DataFrame을 numpy array로 변환
-        if hasattr(X_test, 'values'):
-            X_test = X_test.values
-        else:
-            X_test = np.array(X_test)
-
-    print(f"\n✅ 최종 테스트 데이터 크기: {X_test.shape}")
-
-    return X_test
-
-
-def stacking_predict(X_test, stacking_model_path):
-    """스태킹 모델로 예측"""
-    print("\n" + "=" * 60)
-    print("🏗️ 스태킹 모델 예측")
-    print("=" * 60)
-
-    # 스태킹 모델 로드
-    if not os.path.exists(stacking_model_path):
-        raise FileNotFoundError(f"❌ 스태킹 모델 파일을 찾을 수 없습니다: {stacking_model_path}")
-
+def load_fold_weights(weight_csv, preproc_type):
+    """특정 전처리 방식의 폴드 가중치 로드"""
     try:
-        stacking_model = joblib.load(stacking_model_path)
-        print(f"✅ 스태킹 모델 로드: {stacking_model_path}")
+        dfw = pd.read_csv(weight_csv)
+        w = dfw["weight_test"].values
+        w = w / w.sum()  # 정규화
+        print(f"✔  {preproc_type} fold weights:", np.round(w, 4))
+        return w
     except Exception as e:
-        raise RuntimeError(f"❌ 스태킹 모델 로드 실패: {e}")
+        print(f"Warning: Error loading fold weights for {preproc_type}: {e}")
+        return None
 
-    # 예측 수행
+
+def load_preproc_weights(preproc_weights_csv):
+    """전처리 방식 간 가중치 로드"""
     try:
-        print("🔮 스태킹 모델 예측 수행 중...")
-
-        # 확률 예측
-        if hasattr(stacking_model, "predict_proba"):
-            probabilities = stacking_model.predict_proba(X_test)
-            y_pred = np.argmax(probabilities, axis=1)
-            print("✅ 확률 예측 완료")
-        else:
-            # 클래스 예측만 가능한 경우
-            y_pred = stacking_model.predict(X_test)
-            probabilities = None
-            print("✅ 클래스 예측 완료")
-
-        print(f"✅ 예측 완료: {len(y_pred)}개 샘플")
-        print(f"📊 예측 분포: {dict(zip(*np.unique(y_pred, return_counts=True)))}")
-
-        return y_pred, probabilities
-
+        df = pd.read_csv(preproc_weights_csv)
+        weights = dict(zip(df['preproc_method'], df['weight']))
+        print(f"✔  preprocessing method weights:", weights)
+        return weights
     except Exception as e:
-        raise RuntimeError(f"❌ 스태킹 모델 예측 실패: {e}")
+        print(f"Warning: Error loading preprocessing weights: {e}")
+        return None
 
 
-def create_submission(ids, y_pred, reference_info, output_path):
-    """제출 파일 생성"""
-    print("\n" + "=" * 60)
-    print("📄 제출 파일 생성")
-    print("=" * 60)
+def align_test_features(df_test, feature_order):
+    """테스트 데이터의 특성을 훈련 데이터와 일치시킴"""
+    missing = [c for c in feature_order if c not in df_test.columns]
+    extra = [c for c in df_test.columns if c not in feature_order and c != "ID"]
 
-    # 타겟 레이블 역변환
-    target_values = reference_info['target_values']
+    # 누락된 컬럼 추가
+    for col in missing:
+        df_test[col] = 0
 
-    # 레이블 인코더 생성 (훈련 데이터 기준)
-    le_target = LabelEncoder()
-    le_target.fit(target_values)
-    y_pred_labels = le_target.inverse_transform(y_pred)
+    # 추가 컬럼 제거 (ID 제외)
+    df_test = df_test.drop(columns=extra)
 
-    # ID별 결과 생성
-    test_result = pd.DataFrame({"ID": ids, "pred_label": y_pred_labels})
+    # 컬럼 순서 조정
+    df_test = df_test[feature_order]
 
-    # 중복 ID 처리 (다수결 투표)
-    if len(set(ids)) < len(ids):
-        print(f"ℹ️ 중복 ID 발견: {len(ids)}개 → {len(set(ids))}개 고유 ID")
-        submission = test_result.groupby("ID")["pred_label"] \
-            .agg(lambda x: x.value_counts().idxmax()).reset_index()
-    else:
-        submission = test_result.copy()
+    return df_test
 
-    submission.columns = ["ID", "Segment"]
 
-    # 결과 저장
-    submission.to_csv(output_path, index=False)
+MAP_NUM_TO_ALPHA = {0: "A", 1: "B", 2: "C", 3: "D", 4: "E"}
 
-    print("=" * 60)
-    print("📦 최종 결과")
-    print("=" * 60)
-    print(f"• 파일명: {output_path}")
-    print(f"• 총 ID 수: {len(submission)}")
-    print(f"• 예측 라벨 분포:")
-    print(submission["Segment"].value_counts().sort_index())
-    print(f"\n• 샘플 결과:")
-    print(submission.head(10))
 
-    return submission
-
+# ═════════════════════════════════════════════════════════════════════════════
+# main
+# ═════════════════════════════════════════════════════════════════════════════
 
 def main():
     args = parse_args()
-    set_seed(42)
+    set_seed(args.seed)
 
-    print("🚀 Dacon Test Data Prediction with Stacking Model")
-    print(f"📊 Use Augmented Reference: {args.use_augmented}")
-    print(f"📁 Test Data: {args.test_path}")
-    print(f"🏗️ Stacking Model: {args.stacking_model_path}")
+    # 전처리 방식별 경로 설정
+    fold_dirs = {}
+    for preproc_type in args.preproc_types:
+        fold_dirs[preproc_type] = os.path.join(args.base_fold_dir, preproc_type)
 
-    try:
-        # 1. 훈련 데이터 참조 정보 로드
-        reference_info = load_training_reference(
-            args.use_augmented, args.csv_path, args.fold_dir
-        )
+    # 원본 테스트 CSV 로드
+    df_test = pd.read_csv(args.test_csv)
+    ids = df_test["ID"].values
 
-        # 2. 테스트 데이터 로드
-        test_data, ids, submission_format = load_test_data(
-            args.test_path, args.submission_format
-        )
+    # 전처리 방식별 예측 결과 저장
+    all_probs = {}
 
-        # 3. 특성 매칭
-        X_test = match_features(test_data, reference_info)
+    # 전처리 방식별 처리
+    for preproc_type, fold_dir in fold_dirs.items():
+        print(f"\nProcessing {preproc_type} preprocessing method...")
 
-        # 4. 전처리
-        X_test = preprocess_test_data(X_test, reference_info)
+        try:
+            # 해당 전처리 방식의 AugmentedDataset 로드
+            ref = AugmentedDataset(fold_dir)
 
-        # 5. 스태킹 모델 예측
-        y_pred, probabilities = stacking_predict(X_test, args.stacking_model_path)
+            # 스케일러 로드
+            with open(os.path.join(fold_dir, "scaler.pkl"), "rb") as f:
+                scaler = pickle.load(f)
 
-        # 6. 제출 파일 생성
-        submission = create_submission(ids, y_pred, reference_info, args.output_path)
+            # 훈련 데이터의 특성 순서 획득
+            feature_csv = os.path.join(args.base_fold_dir, f"{preproc_type}_preprocessed_train.csv")
+            if not os.path.exists(feature_csv):
+                feature_csv = os.path.join(args.base_fold_dir, "../", f"{preproc_type}_preprocessed_train.csv")
 
-        # 7. 예측 확률 저장 (가능한 경우)
-        if probabilities is not None:
-            proba_df = pd.DataFrame(
-                probabilities,
-                columns=[f'prob_class_{i}' for i in range(probabilities.shape[1])]
-            )
-            proba_df['ID'] = ids
-            proba_output = args.output_path.replace('.csv', '_stacking_probabilities.csv')
-            proba_df.to_csv(proba_output, index=False)
-            print(f"\n💾 예측 확률 저장: {proba_output}")
+            if os.path.exists(feature_csv):
+                feature_order = pd.read_csv(feature_csv).drop(columns=["Segment"]).columns.tolist()
+            else:
+                print(f"Warning: Could not find feature order for {preproc_type}")
+                continue
 
-        print("\n🎉 스태킹 모델 예측 완료!")
+            # 테스트 데이터 전처리
+            X_test_df = align_test_features(df_test.copy(), feature_order)
 
-        return submission
+            # '연령' 컬럼 레이블 인코딩 (있는 경우)
+            if "연령" in X_test_df.columns:
+                from sklearn.preprocessing import LabelEncoder
+                X_test_df["연령"] = LabelEncoder().fit_transform(X_test_df["연령"].astype(str))
 
-    except Exception as e:
-        print(f"❌ 오류 발생: {e}")
-        raise
+            # 배열로 변환 및 스케일링
+            X_test_np = X_test_df.values
+            X_test_np = scaler.transform(X_test_np)
+
+            # 모델 및 가중치 로드
+            models_dir = os.path.join(args.models_base_dir, preproc_type, "models")
+            weight_csv = os.path.join(args.models_base_dir, preproc_type, "fold_weights_test.csv")
+
+            models = load_models(args.models_base_dir, preproc_type)
+            weights = load_fold_weights(weight_csv, preproc_type)
+
+            if len(models) > 0:
+                # 예측 및 가중 평균
+                prob_list = [m.predict_proba(X_test_np) for m in models]
+
+                if weights is not None and len(weights) == len(prob_list):
+                    prob_avg = np.average(prob_list, axis=0, weights=weights)
+                else:
+                    # 가중치가 없거나 길이가 맞지 않으면 동일 가중치 사용
+                    prob_avg = np.mean(prob_list, axis=0)
+
+                all_probs[preproc_type] = prob_avg
+
+        except Exception as e:
+            print(f"Error processing {preproc_type}: {e}")
+
+    # 전처리 방식 간 가중치 로드
+    preproc_weights_csv = os.path.join(args.models_base_dir, "preproc_weights.csv")
+    preproc_weights = load_preproc_weights(preproc_weights_csv)
+
+    # 예측이 있는지 확인
+    if len(all_probs) == 0:
+        raise ValueError("No predictions available from any preprocessing method")
+
+    # 전처리 방식 간 예측 결합
+    preproc_names = list(all_probs.keys())
+    probs_list = [all_probs[name] for name in preproc_names]
+
+    if preproc_weights and all(name in preproc_weights for name in preproc_names):
+        # 가중치 기반 평균
+        weights_list = [preproc_weights[name] for name in preproc_names]
+        weights_list = np.array(weights_list) / np.sum(weights_list)  # 정규화
+        final_prob_avg = np.average(probs_list, axis=0, weights=weights_list)
+    else:
+        # 동일 가중치 평균
+        final_prob_avg = np.mean(probs_list, axis=0)
+
+    # 최종 예측
+    y_pred_num = np.argmax(final_prob_avg, axis=1)
+    y_pred_lbl = [MAP_NUM_TO_ALPHA[i] for i in y_pred_num]
+
+    # 분류별 예측 비율 출력
+    pred_counts = pd.Series(y_pred_lbl).value_counts().sort_index()
+    print("\nPrediction distribution:")
+    for label, count in pred_counts.items():
+        print(f"  {label}: {count} ({count / len(y_pred_lbl) * 100:.1f}%)")
+
+    # 결과 저장
+    pd.DataFrame({"ID": ids, "Segment": y_pred_lbl}).to_csv(args.output_csv, index=False)
+    print(f"\n✔  saved submission → {args.output_csv}  (shape: {len(ids)})")
 
 
 if __name__ == "__main__":
-    result = main()
+    main()

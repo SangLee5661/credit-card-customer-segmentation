@@ -1,3 +1,4 @@
+import os
 import random
 import numpy as np
 import pandas as pd
@@ -6,8 +7,10 @@ import koreanize_matplotlib
 import seaborn as sns
 from scipy.stats import pearsonr
 from sklearn.utils.class_weight import compute_class_weight
+from sklearn.metrics import confusion_matrix
 
-def set_seed(seed = 42):
+
+def set_seed(seed=42):
     random.seed(seed)  # Python random seed 고정
     np.random.seed(seed)  # NumPy random
 
@@ -188,7 +191,6 @@ def deep_analysis_correlations(corr_df, threshold=0.3):
     return high_corr, ts_best, def_best
 
 
-
 def compute_class_weight_dict(y):
     """클래스별 가중치 딕셔너리 반환"""
     classes = np.unique(y)
@@ -196,6 +198,43 @@ def compute_class_weight_dict(y):
     return dict(zip(classes, weights))
 
 
-import matplotlib.pyplot as plt
-import seaborn as sns
+def plot_confusion_matrix(y_true, y_pred, class_names, title, save_path=None, normalized=False):
+    """혼동 행렬 시각화 및 저장 함수"""
+    cm = confusion_matrix(y_true, y_pred)
+    plt.figure(figsize=(10, 8))
 
+    if normalized:
+        # 비율로 표시된 혼동 행렬 계산
+        cm_display = cm.astype('float') / cm.sum(axis=1)[:, np.newaxis]
+        fmt = '.2f'
+    else:
+        # 원본 숫자 그대로 표시
+        cm_display = cm
+        fmt = 'd'
+
+    # 혼동 행렬 시각화
+    ax = sns.heatmap(cm_display, annot=True, fmt=fmt, cmap='Blues',
+                     xticklabels=class_names, yticklabels=class_names,
+                     annot_kws={"size": 12})
+
+    # 텍스트 설정
+    plt.title(title, fontsize=16)
+    plt.xlabel('Predicted', fontsize=14)
+    plt.ylabel('True', fontsize=14)
+    plt.xticks(fontsize=12)
+    plt.yticks(fontsize=12)
+
+    # 테두리 추가
+    for _, spine in ax.spines.items():
+        spine.set_visible(True)
+        spine.set_color('black')
+
+    plt.tight_layout()
+
+    # 저장 경로가 제공된 경우 이미지 저장
+    if save_path:
+        os.makedirs(os.path.dirname(save_path), exist_ok=True)
+        plt.savefig(save_path, dpi=300, bbox_inches='tight')
+        print(f"Confusion matrix saved to {save_path}")
+
+    plt.close()  # 메모리 누수 방지를 위해 figure 닫기

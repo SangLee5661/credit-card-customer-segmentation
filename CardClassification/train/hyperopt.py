@@ -3,7 +3,6 @@
 import optuna
 from xgboost import XGBClassifier
 from lightgbm import LGBMClassifier
-from catboost import CatBoostClassifier
 from sklearn.model_selection import cross_val_score
 from sklearn.metrics import f1_score, make_scorer
 from sklearn.model_selection import StratifiedKFold
@@ -34,17 +33,6 @@ def tune_model(X, y, model_type="xgb", n_trials=20, n_folds=3):
                 "colsample_bytree": trial.suggest_float("colsample_bytree", 0.5, 1.0),
             }
             model = LGBMClassifier(**params)
-
-        elif model_type == "cat":
-            params = {
-                "depth": trial.suggest_int("depth", 3, 10),
-                "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.3),
-                "iterations": trial.suggest_int("iterations", 100, 300),
-                "verbose": False,
-                "loss_function": "MultiClass",
-                "random_seed": 42
-            }
-            model = CatBoostClassifier(**params)
 
         else:
             raise ValueError(f"지원하지 않는 모델: {model_type}")
