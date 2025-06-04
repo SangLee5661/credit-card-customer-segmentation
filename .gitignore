@@ -168,8 +168,10 @@ catboost_info
 .npy
 CardClassification/fold_datasets
 ensemble_results
-dataset
 dacon2
 .ipynb_checkpoints
 catboost_info
 stacking_results
+results
+data
+!CardClassification/dataset

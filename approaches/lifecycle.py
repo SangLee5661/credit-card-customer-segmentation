@@ -9,7 +9,9 @@ from sklearn.metrics import accuracy_score, f1_score
 from lightgbm import LGBMClassifier
 from catboost import CatBoostClassifier
 
-from ..utils import compute_class_weight_dict, plot_confusion_matrix, tune_model
+from CardClassification.utils import compute_class_weight_dict, plot_confusion_matrix
+from CardClassification.train import tune_model
+from CardClassification.dataset import AugmentedDataset
 
 
 class LifecycleApproach:
@@ -41,7 +43,7 @@ class LifecycleApproach:
             "objective": "multiclass", "num_class": 5,
             "n_estimators": 300, "learning_rate": 0.05,
             "max_depth": 8, "num_leaves": 40, "min_child_samples": 20,
-            "random_state": 42
+            "random_state": 42, 'verbosity': -1,
         }
         cat_params = {
             "iterations": 200, "depth": 8, "learning_rate": 0.05,
@@ -76,7 +78,7 @@ class LifecycleApproach:
             "objective": "multiclass", "num_class": 5,
             "n_estimators": 300, "learning_rate": 0.05,
             "max_depth": 8, "num_leaves": 40, "min_child_samples": 20,
-            "random_state": 42
+            "random_state": 42, 'verbosity': -1,
         }
         cat_params = {
             "iterations": 200, "depth": 8, "learning_rate": 0.05,
@@ -122,7 +124,7 @@ class LifecycleApproach:
         rf_params["random_state"] = 42
         lgb_params.update({
             "objective": "multiclass", "num_class": 5,
-            "random_state": 42
+            "random_state": 42, 'verbosity': -1,
         })
 
         # CatBoost 기본 파라미터

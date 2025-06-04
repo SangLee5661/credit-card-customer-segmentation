@@ -10,8 +10,9 @@ from sklearn.metrics import accuracy_score, f1_score
 from xgboost import XGBClassifier
 from lightgbm import LGBMClassifier
 
-from ..utils import compute_class_weight_dict, plot_confusion_matrix, tune_model
-from ..utils.dataset import AugmentedDataset
+from CardClassification.utils import compute_class_weight_dict, plot_confusion_matrix
+from CardClassification.train import tune_model
+from CardClassification.dataset import AugmentedDataset
 
 class TwoStageEnsemble:
     """Two-Stage 앙상블 (E vs non-E → A/B/C/D)"""
@@ -91,7 +92,8 @@ class TwoStageEnsemble:
             lgb_params = {
                 "n_estimators": 414, "max_depth": 7, "learning_rate": 0.18871623896111128,
                 "num_leaves": 30, "feature_fraction": 0.8529234025698952,
-                "bagging_fraction": 0.8861231094501665, "random_state": 42
+                "bagging_fraction": 0.8861231094501665, "random_state": 42,
+                'verbosity': -1,
             }
         else:
             # 기본 파라미터
@@ -101,7 +103,8 @@ class TwoStageEnsemble:
             }
             lgb_params = {
                 "n_estimators": 200, "max_depth": 6, "learning_rate": 0.1,
-                "subsample": 0.8, "colsample_bytree": 0.8, "random_state": 42
+                "subsample": 0.8, "colsample_bytree": 0.8, "random_state": 42,
+                'verbosity': -1,
             }
 
         # 클래스 가중치 계산
@@ -150,7 +153,8 @@ class TwoStageEnsemble:
             }
             lgb_params = {
                 "n_estimators": 200, "max_depth": 6, "learning_rate": 0.1,
-                "subsample": 0.8, "colsample_bytree": 0.8, "random_state": 42
+                "subsample": 0.8, "colsample_bytree": 0.8, "random_state": 42,
+                'verbosity': -1,
             }
 
         # 클래스 가중치 계산
@@ -256,7 +260,8 @@ class TwoStageEnsemble:
             }
             lgb_params = {
                 "n_estimators": 200, "max_depth": 6, "learning_rate": 0.1,
-                "subsample": 0.8, "colsample_bytree": 0.8, "random_state": 42
+                "subsample": 0.8, "colsample_bytree": 0.8, "random_state": 42,
+                'verbosity': -1,
             }
 
         # 클래스 가중치 계산
@@ -298,7 +303,8 @@ class TwoStageEnsemble:
             }
             lgb_params = {
                 "n_estimators": 200, "max_depth": 6, "learning_rate": 0.1,
-                "subsample": 0.8, "colsample_bytree": 0.8, "random_state": 42
+                "subsample": 0.8, "colsample_bytree": 0.8, "random_state": 42,
+                'verbosity': -1,
             }
 
         # 클래스 가중치 계산

@@ -2,6 +2,9 @@
 Card Classification 앙상블 시스템 메인 스크립트
 10-Fold 교차검증 데이터 활용
 """
+import warnings
+warnings.filterwarnings("ignore", message="X does not have valid feature names")
+
 import os
 import argparse
 import joblib
@@ -12,8 +15,9 @@ import seaborn as sns
 from sklearn.metrics import accuracy_score, f1_score, confusion_matrix
 
 # 모듈 임포트
-from utils import set_seed
-from utils.dataset import AugmentedDataset
+from CardClassification.utils import compute_class_weight_dict, plot_confusion_matrix, set_seed
+from CardClassification.train import tune_model
+from CardClassification.dataset import AugmentedDataset
 from approaches import (
     BinaryApproach, TimeseriesApproach, CreditApproach,
     LifecycleApproach, PointApproach, TwoStageEnsemble
@@ -22,9 +26,9 @@ from approaches import (
 def parse_args():
     """명령행 인자 파싱"""
     parser = argparse.ArgumentParser(description="Card Classification 앙상블 시스템")
-    parser.add_argument("--fold_dir", default="./dataset/fold_datasets", help="폴드 데이터 디렉토리 경로")
-    parser.add_argument("--tune", action="store_true", help="하이퍼파라미터 튜닝 수행")
-    parser.add_argument("--n_trials", type=int, default=50, help="튜닝 시도 횟수")
+    parser.add_argument("--fold_dir", default="./data/fold_datasets", help="폴드 데이터 디렉토리 경로")
+    parser.add_argument("--tune", action="store_true", default=True, help="하이퍼파라미터 튜닝 수행")
+    parser.add_argument("--n_trials", type=int, default=30, help="튜닝 시도 횟수")
     parser.add_argument("--save_models", action="store_true", default=True, help="모델 저장 여부")
     parser.add_argument("--output_dir", default="./results", help="결과 저장 디렉토리")
     parser.add_argument("--e_class", type=int, default=4, help="E 클래스 인덱스 (기본값 4)")
@@ -103,7 +107,7 @@ def main():
     print("1. 바이너리 접근법 학습 중...")
     binary_approach = BinaryApproach(
         e_class=args.e_class,
-        tune=args.tune,
+        tune=False,
         n_trials=args.n_trials,
         output_dir=args.output_dir
     )

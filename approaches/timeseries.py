@@ -10,9 +10,9 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, f1_score
 from xgboost import XGBClassifier
 from lightgbm import LGBMClassifier
-
-from ..utils import compute_class_weight_dict, plot_confusion_matrix, tune_model
-from ..utils.dataset import AugmentedDataset
+from CardClassification.utils import compute_class_weight_dict, plot_confusion_matrix
+from CardClassification.train import tune_model
+from CardClassification.dataset import AugmentedDataset
 
 class TimeseriesApproach:
     """타임시리즈 접근법 (A/B/C/D/E 5-class) - 스태킹 앙상블"""
@@ -63,19 +63,27 @@ class TimeseriesApproach:
             # 검증 데이터로 평가
             self._evaluate_fold(X_val, y_val, fold_idx)
 
-        # 테스트 데이터 전체를 사용하여 최종 모델 학습
-        print("\n최종 모델 학습 중 (전체 테스트 데이터 사용)...")
-        X_test, y_test = self.dataset.load_test_data()
+        # 검증 데이터 전체를 메타 학습용으로 사용
+        print("\n최종 모델 학습 중 (검증 데이터 기반)...")
+        X_meta_list, y_meta_list = [], []
 
-        # 클래스 가중치 적용 전
-        self._fit_final_no_weights(X_test, y_test)
+        for fold_idx in self.dataset.get_available_folds():
+            fold_data = self.dataset.load_fold_data(fold_idx)
+            X_meta_list.append(fold_data['X_val'])
+            y_meta_list.append(fold_data['y_val'])
+
+        # 스택 메타 데이터로 합치기
+        X_meta = np.vstack(X_meta_list)
+        y_meta = np.hstack(y_meta_list)
+
+        # 클래스 가중치 없이
+        self._fit_final_no_weights(X_meta, y_meta)
 
         # 클래스 가중치 적용
-        self._fit_final_with_weights(X_test, y_test)
+        self._fit_final_with_weights(X_meta, y_meta)
 
-        # 튜닝 및 클래스 가중치 적용
         if self.tune:
-            self._fit_final_tuned_with_weights(X_test, y_test)
+            self._fit_final_tuned_with_weights(X_meta, y_meta)
 
     def _fit_fold_no_weights(self, X, y, fold_idx):
         """가중치 없이 모델 학습 (폴드별)"""
@@ -86,7 +94,8 @@ class TimeseriesApproach:
         }
         lgb_params = {
             "n_estimators": 200, "max_depth": 6, "learning_rate": 0.1,
-            "subsample": 0.8, "colsample_bytree": 0.8, "random_state": 42
+            "subsample": 0.8, "colsample_bytree": 0.8, "random_state": 42,
+            'verbosity': -1,
         }
 
         # 모델 생성
@@ -112,7 +121,8 @@ class TimeseriesApproach:
         }
         lgb_params = {
             "n_estimators": 200, "max_depth": 6, "learning_rate": 0.1,
-            "subsample": 0.8, "colsample_bytree": 0.8, "random_state": 42
+            "subsample": 0.8, "colsample_bytree": 0.8, "random_state": 42,
+            'verbosity': -1,
         }
 
         # 클래스 가중치 계산
@@ -190,7 +200,8 @@ class TimeseriesApproach:
         }
         lgb_params = {
             "n_estimators": 200, "max_depth": 6, "learning_rate": 0.1,
-            "subsample": 0.8, "colsample_bytree": 0.8, "random_state": 42
+            "subsample": 0.8, "colsample_bytree": 0.8, "random_state": 42,
+            'verbosity': -1,
         }
 
         # 모델 생성
@@ -202,7 +213,7 @@ class TimeseriesApproach:
         model = StackingClassifier(
             estimators=[('xgb', xgb), ('lgb', lgb)],
             final_estimator=meta,
-            cv=10,
+            cv=3,
             stack_method='predict_proba'
         )
 
@@ -219,7 +230,8 @@ class TimeseriesApproach:
         }
         lgb_params = {
             "n_estimators": 200, "max_depth": 6, "learning_rate": 0.1,
-            "subsample": 0.8, "colsample_bytree": 0.8, "random_state": 42
+            "subsample": 0.8, "colsample_bytree": 0.8, "random_state": 42,
+            'verbosity': -1,
         }
 
         # 클래스 가중치 계산
@@ -235,7 +247,7 @@ class TimeseriesApproach:
         model = StackingClassifier(
             estimators=[('xgb', xgb), ('lgb', lgb)],
             final_estimator=meta,
-            cv=10,
+            cv=3,
             stack_method='predict_proba'
         )
 

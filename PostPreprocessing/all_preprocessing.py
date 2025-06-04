@@ -117,9 +117,9 @@ def run_all_preprocessing(train_path, test_path=None, output_dir="../dataset"):
 
 if __name__ == "__main__":
     # 경로 설정
-    train_path = "../dataset/card_train.csv"
-    test_path = "../dataset/card_test.csv"  # 테스트 데이터가 없으면 None으로 설정
-    output_dir = "../dataset"
+    train_path = "../data/card_train.csv"
+    test_path = "../data/card_test.csv"  # 테스트 데이터가 없으면 None으로 설정
+    output_dir = "../data"
 
     set_seed(42)
 

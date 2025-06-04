@@ -121,6 +121,10 @@ def prepare_preprocessed_data(data_path):
     X = df.drop(columns=['Segment'])
     y = df['Segment']
 
+    # 전체 클래스 강제 포함: y는 항상 0~4 클래스 포함하도록
+    full_classes = np.arange(5)
+    y = pd.Categorical(y, categories=full_classes).codes
+
     print(f"데이터 준비 완료: {X.shape}, 타겟 분포: {dict(Counter(y))}")
     return X, y
 
@@ -346,14 +350,14 @@ if __name__ == "__main__":
     set_seed(42)
     # 전처리된 데이터셋 경로
     datasets = {
-        "timeseries": "./dataset/timeseries_preprocessed_train.csv",
-        "lifecycle": "./dataset/lifecycle_preprocessed_train.csv",
-        "point": "./dataset/point_preprocessed_train.csv",
-        "credit": "./dataset/credit_preprocessed_train.csv",
-        "binary": "./dataset/binary_preprocessed_train.csv",
+        "timeseries": "./data/timeseries_preprocessed_train.csv",
+        "lifecycle": "./data/lifecycle_preprocessed_train.csv",
+        "point": "./data/point_preprocessed_train.csv",
+        "credit": "./data/credit_preprocessed_train.csv",
+        "binary": "./data/preprocessed_train.csv",
     }
 
-    output_dir = "./dataset/fold_datasets"
+    output_dir = "./data/fold_datasets"
 
     # 모든 전처리 데이터셋에 대해 처리
     results = process_all_preprocessed_datasets(datasets, output_dir, n_splits=10)

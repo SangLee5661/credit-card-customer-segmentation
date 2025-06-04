@@ -19,7 +19,6 @@ def tune_model(X, y, model_type="xgb", n_trials=20, n_folds=3):
                 "colsample_bytree": trial.suggest_float("colsample_bytree", 0.5, 1.0),
                 "objective": "multi:softprob",
                 "eval_metric": "mlogloss",
-                "use_label_encoder": False,
                 "num_class": len(np.unique(y))
             }
             model = XGBClassifier(**params)
@@ -31,6 +30,7 @@ def tune_model(X, y, model_type="xgb", n_trials=20, n_folds=3):
                 "n_estimators": trial.suggest_int("n_estimators", 100, 300),
                 "subsample": trial.suggest_float("subsample", 0.5, 1.0),
                 "colsample_bytree": trial.suggest_float("colsample_bytree", 0.5, 1.0),
+                'verbosity': 0,
             }
             model = LGBMClassifier(**params)
 
