@@ -30,7 +30,7 @@ def tune_model(X, y, model_type="xgb", n_trials=20, n_folds=3):
                 "n_estimators": trial.suggest_int("n_estimators", 100, 300),
                 "subsample": trial.suggest_float("subsample", 0.5, 1.0),
                 "colsample_bytree": trial.suggest_float("colsample_bytree", 0.5, 1.0),
-                'verbosity': 0,
+                'verbosity': -1,
             }
             model = LGBMClassifier(**params)
 
