@@ -57,3 +57,11 @@ python ensemble.py --fold_dir ./dataset/fold_datasets --output_dir ./results
 파이썬 3.8 이상을 권장하며 세부 패키지 버전은 `requirements.txt`에 나와 있습니다.
 
 ## 라이선스
+본 프로젝트의 코드는 MIT 라이선스를 따르며, 데이터셋의 저작권 및 출처는 Dacon에 있습니다.
+
+## 기여자
+호서대학교 이성준
+호서대학교 이규상
+단국대학교 송에스더
+단국대학교 이소윤
+상명대학교 강희대
