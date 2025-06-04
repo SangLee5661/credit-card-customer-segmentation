@@ -47,7 +47,7 @@ class LifecycleApproach:
         }
         cat_params = {
             "iterations": 200, "depth": 8, "learning_rate": 0.05,
-            "random_seed": 42, "verbose": 0
+            "random_seed": 42, "verbose": 0, "task_type": "GPU"
         }
 
         # 모델 생성
@@ -82,7 +82,7 @@ class LifecycleApproach:
         }
         cat_params = {
             "iterations": 200, "depth": 8, "learning_rate": 0.05,
-            "random_seed": 42, "verbose": 0
+            "random_seed": 42, "verbose": 0, "task_type": "GPU"
         }
 
         # 특정 클래스 가중치 생성
@@ -130,7 +130,7 @@ class LifecycleApproach:
         # CatBoost 기본 파라미터
         cat_params = {
             "iterations": 200, "depth": 8, "learning_rate": 0.05,
-            "random_seed": 42, "verbose": 0
+            "random_seed": 42, "verbose": 0, "task_type": "GPU"
         }
 
         # 특정 클래스 가중치 생성

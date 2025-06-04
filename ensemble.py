@@ -17,7 +17,7 @@ from sklearn.metrics import accuracy_score, f1_score, confusion_matrix
 # 모듈 임포트
 from CardClassification.utils import compute_class_weight_dict, plot_confusion_matrix, set_seed
 from CardClassification.train import tune_model
-from CardClassification.dataset import AugmentedDataset
+from CardClassification.data import AugmentedDataset
 from approaches import (
     BinaryApproach, TimeseriesApproach, CreditApproach,
     LifecycleApproach, PointApproach, TwoStageEnsemble
@@ -169,11 +169,14 @@ def main():
         output_dir=args.output_dir
     )
 
-    # 10-fold 데이터로 학습
-    lifecycle_approach.fit(args.fold_dir)
-
-    # 테스트 데이터로 평가
+    # 학습 데이터 로드
     lifecycle_dataset = AugmentedDataset(fold_dir=os.path.join(args.fold_dir, "lifecycle"))
+    X_train_lc, y_train_lc = lifecycle_dataset.load_train_data()
+
+    # 학습
+    lifecycle_approach.fit(X_train_lc, y_train_lc)
+
+    # 테스트 데이터 로드 및 평가
     X_test_lc, y_test_lc = lifecycle_dataset.load_test_data()
     results['lifecycle'] = lifecycle_approach.evaluate(X_test_lc, y_test_lc)
 
@@ -188,16 +191,16 @@ def main():
         output_dir=args.output_dir
     )
 
-    # 10-fold 데이터로 학습
-    point_approach.fit(args.fold_dir)
+    # 학습 데이터 로드
+    point_dataset = AugmentedDataset(fold_dir=os.path.join(args.fold_dir, "point"))
+    X_train_point, y_train_point = point_dataset.load_train_data()
+
+    # 학습 (수정된 부분)
+    point_approach.fit(X_train_point, y_train_point)
 
     # 테스트 데이터로 평가
-    point_dataset = AugmentedDataset(fold_dir=os.path.join(args.fold_dir, "point"))
     X_test_point, y_test_point = point_dataset.load_test_data()
     results['point'] = point_approach.evaluate(X_test_point, y_test_point)
-
-    if args.save_models:
-        point_approach.save_models()
 
     # 6. Two-Stage 앙상블
     print("6. Two-Stage 앙상블 학습 중...")
