@@ -1,10 +1,15 @@
-# credit_risk_preprocessing.py
 import pandas as pd
 import numpy as np
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import classification_report, accuracy_score, f1_score
 from sklearn.preprocessing import LabelEncoder, StandardScaler
-from sklearn.impute import SimpleImputer
 from sklearn.feature_selection import SelectKBest, f_classif
+from sklearn.impute import SimpleImputer
 import os
+import warnings
+
+warnings.filterwarnings('ignore')
+
 
 class CreditRiskPreprocessor:
     def __init__(self):
@@ -12,38 +17,43 @@ class CreditRiskPreprocessor:
         self.imputer = SimpleImputer(strategy='median')
         self.scaler = StandardScaler()
         self.feature_selector = None
-        self.selected_columns = None
 
-    # binary_based_preprocess.py 수정 사항
-
-    def enhanced_feature_engineering(self, df):
-        """신용 도메인 특화 피처 엔지니어링 추가 - 극값 처리 강화"""
+    def enhanced_feature_engineering(self, df, is_training=True):
+        """개선된 피처 엔지니어링 - 신용 도메인 특화"""
         X = df.copy()
 
-        # ❌ 문제: 무한대만 처리하고 매우 큰 값은 처리하지 않음
-        # X = X.replace([np.inf, -np.inf], 0).fillna(0)  # 기존 코드
+        # 불필요한 컬럼 제거
+        drop_cols = ['ID', 'Unnamed: 0.1', 'Segment.1', 'Unnamed: 0', 'Segment']
+        X = X.drop(columns=[col for col in drop_cols if col in X.columns], errors='ignore')
 
-        # ✅ 수정: 단계별 극값 처리
-        print("  극값 처리 시작...")
+        # 범주형 변수 처리
+        categorical_cols = X.select_dtypes(include=['object']).columns
+        for col in categorical_cols:
+            if is_training:
+                le = LabelEncoder()
+                X[col] = le.fit_transform(X[col].astype(str))
+                self.label_encoders[col] = le
+            else:
+                if col in self.label_encoders:
+                    le = self.label_encoders[col]
+                    X[col] = X[col].astype(str)
+                    mask = X[col].isin(le.classes_)
+                    X.loc[mask, col] = le.transform(X.loc[mask, col])
+                    X.loc[~mask, col] = 0
 
-        # 1단계: 무한대 처리
-        X = X.replace([np.inf, -np.inf], np.nan)
+        # 결측치 처리
+        if is_training:
+            self.imputer = SimpleImputer(strategy='median')
+            X_imputed = self.imputer.fit_transform(X)
+        else:
+            X_imputed = self.imputer.transform(X)
 
-        # 2단계: 매우 큰/작은 값 클리핑
-        numeric_cols = X.select_dtypes(include=[np.number]).columns
-        for col in numeric_cols:
-            # 극값 클리핑 (1e8 기준)
-            if X[col].abs().max() > 1e8:
-                print(f"    {col}: 극값 클리핑 적용")
-                X[col] = X[col].clip(-1e8, 1e8)
-
-        # 3단계: NaN 처리
-        X = X.fillna(0)
+        X = pd.DataFrame(X_imputed, columns=X.columns, index=X.index)
 
         # 신용카드 도메인 특화 피처 생성
         numeric_cols = X.select_dtypes(include=[np.number]).columns
 
-        #  문제: 사용률 계산에서 극값 처리 부족
+        # 사용률/한도 관련 피처
         usage_keywords = ['사용', '이용', 'usage', 'used', '잔액']
         limit_keywords = ['한도', '승인', 'limit', 'approved', '크레딧']
 
@@ -51,165 +61,131 @@ class CreditRiskPreprocessor:
         limit_cols = [col for col in numeric_cols if any(keyword in col.lower() for keyword in limit_keywords)]
 
         for i, (usage_col, limit_col) in enumerate(zip(usage_cols[:5], limit_cols[:5])):
-            #  수정: 더 안전한 비율 계산
-            safe_limit = np.maximum(X[limit_col], 1e-6)  # 너무 작은 값 방지
-
-            usage_ratio = X[usage_col] / safe_limit
-            usage_ratio = np.clip(usage_ratio, 0, 10)  # 비율 상한 설정
-            X[f'usage_ratio_{i}'] = usage_ratio
-
-            remaining_ratio = (X[limit_col] - X[usage_col]) / safe_limit
-            remaining_ratio = np.clip(remaining_ratio, -1, 1)  # 비율 범위 제한
-            X[f'remaining_ratio_{i}'] = remaining_ratio
-
+            safe_limit = np.where(X[limit_col] <= 0, 1, X[limit_col])
+            X[f'usage_ratio_{i}'] = np.clip(X[usage_col] / safe_limit, 0, 2)
+            X[f'remaining_ratio_{i}'] = np.clip((X[limit_col] - X[usage_col]) / safe_limit, 0, 1)
             X[f'over_limit_{i}'] = (X[usage_col] > X[limit_col]).astype(int)
 
-        #  문제: 로그 변환에서 극값 처리 부족
+        # 금액 규모별 그룹화
         amount_cols = [col for col in numeric_cols if any(x in col.lower() for x in ['금액', 'amount', '원', 'won'])]
         for col in amount_cols[:3]:
             if X[col].std() > 0:
-                # ✅ 수정: 안전한 로그 변환
-                safe_values = np.maximum(X[col], 0)
-                safe_values = np.minimum(safe_values, 1e12)  # 상한 설정
+                X[f'{col}_log'] = np.log1p(np.maximum(0, X[col]))
+                X[f'{col}_sqrt'] = np.sqrt(np.maximum(0, X[col]))
 
-                log_values = np.log1p(safe_values)
-                # 로그 변환 후에도 극값 확인
-                if np.isfinite(log_values).all():
-                    X[f'{col}_log'] = log_values
-                else:
-                    print(f"    경고: {col}_log 변환에서 비정상 값 발견, 0으로 대체")
-                    X[f'{col}_log'] = 0
-
-                sqrt_values = np.sqrt(safe_values)
-                X[f'{col}_sqrt'] = sqrt_values
-
-        # 통계 집계 피처 - 안전성 강화
+        # 통계 집계 피처
         selected_cols = list(numeric_cols)[:10]
-        if len(selected_cols) > 0:
-            feature_matrix = X[selected_cols].values
+        feature_matrix = X[selected_cols].values
 
-            # NaN/Inf 확인
-            feature_matrix = np.nan_to_num(feature_matrix, nan=0.0, posinf=1e6, neginf=-1e6)
+        X['row_mean'] = np.mean(feature_matrix, axis=1)
+        X['row_std'] = np.std(feature_matrix, axis=1)
+        X['row_max'] = np.max(feature_matrix, axis=1)
+        X['row_min'] = np.min(feature_matrix, axis=1)
+        X['row_range'] = X['row_max'] - X['row_min']
 
-            X['row_mean'] = np.mean(feature_matrix, axis=1)
-            X['row_std'] = np.std(feature_matrix, axis=1)
-            X['row_max'] = np.max(feature_matrix, axis=1)
-            X['row_min'] = np.min(feature_matrix, axis=1)
-            X['row_range'] = X['row_max'] - X['row_min']
-
-        # 상호작용 피처 - 안전성 강화
+        # 상호작용 피처
         if len(selected_cols) >= 2:
-            interaction = X[selected_cols[0]] * X[selected_cols[1]]
-            X['interaction_1'] = np.clip(interaction, -1e10, 1e10)
+            X['interaction_1'] = X[selected_cols[0]] * X[selected_cols[1]]
+            X['ratio_1'] = X[selected_cols[0]] / (X[selected_cols[1]] + 1)
 
-            # 안전한 나눗셈
-            denominator = np.maximum(np.abs(X[selected_cols[1]]), 1e-6)
-            ratio = X[selected_cols[0]] / denominator
-            X['ratio_1'] = np.clip(ratio, -1e6, 1e6)
-
-        #  최종 안전성 검사
-        print("  최종 극값 검사...")
-        for col in X.select_dtypes(include=[np.number]).columns:
-            if np.isinf(X[col]).any():
-                print(f"    {col}: 남은 무한대 값 0으로 대체")
-                X[col] = X[col].replace([np.inf, -np.inf], 0)
-
-            if X[col].isna().any():
-                print(f"    {col}: 남은 NaN 값 0으로 대체")
-                X[col] = X[col].fillna(0)
+        # 무한값/결측값 처리
+        X = X.replace([np.inf, -np.inf], 0)
+        X = X.fillna(0)
 
         return X
 
     def preprocess(self, df, is_training=True, target_column='Segment'):
-        df = df.copy()
+        """전체 전처리 파이프라인"""
+        # 데이터 복사 및 ID/타겟 백업
+        X = df.copy()
+        id_col = X['ID'].copy() if 'ID' in X.columns else None
+        y = X[target_column].copy() if is_training and target_column in X.columns else None
 
-        # 먼저 ID와 타겟 백업
-        id_col = df['ID'].copy() if 'ID' in df.columns else None
-        y = df[target_column].copy() if is_training and target_column in df.columns else None
+        # 피처 엔지니어링 적용
+        print(" 피처 엔지니어링 적용...")
+        X = self.enhanced_feature_engineering(X, is_training)
+        print(f" 피처 수: {X.shape[1]}")
 
-        # 그 다음 불필요한 컬럼 제거
-        drop_cols = ['Unnamed: 0.1', 'Unnamed: 0', 'Segment.1']
-        df = df.drop(columns=[col for col in drop_cols if col in df.columns], errors='ignore')
-
-        # ID, Segment 컬럼 처리
-        id_col = df['ID'] if 'ID' in df.columns else None
+        # 스케일링 적용
+        print(" 스케일링 적용...")
         if is_training:
-            y = df[target_column].copy()
+            X = pd.DataFrame(self.scaler.fit_transform(X), columns=X.columns, index=X.index)
         else:
-            y = None
-        df = df.drop(columns=['ID', target_column], errors='ignore')
-
-        # 범주형 처리
-        for col in df.select_dtypes(include='object').columns:
-            if is_training:
-                le = LabelEncoder()
-                df[col] = le.fit_transform(df[col].astype(str))
-                self.label_encoders[col] = le
-            else:
-                le = self.label_encoders.get(col)
-                if le:
-                    df[col] = df[col].astype(str)
-                    mask = df[col].isin(le.classes_)
-                    df.loc[mask, col] = le.transform(df.loc[mask, col])
-                    df.loc[~mask, col] = 0
-
-        # 결측치
-        if is_training:
-            df = pd.DataFrame(self.imputer.fit_transform(df), columns=df.columns)
-        else:
-            df = pd.DataFrame(self.imputer.transform(df), columns=df.columns)
-
-        # 기존 파생변수 생성 (사용률 관련 피처)
-        usage_cols = [col for col in df.columns if '이용금액' in col or '사용금액' in col]
-        limit_cols = [col for col in df.columns if '한도' in col]
-        for i, (u, l) in enumerate(zip(usage_cols[:3], limit_cols[:3])):
-            safe_limit = np.where(df[l] <= 0, 1, df[l])
-            df[f'usage_ratio_{i}'] = np.clip(df[u] / safe_limit, 0, 2)
-
-        # 추가 피처 엔지니어링 호출
-        df = self.enhanced_feature_engineering(df)
-
-        # 정규화
-        if is_training:
-            df = pd.DataFrame(self.scaler.fit_transform(df), columns=df.columns)
-        else:
-            df = pd.DataFrame(self.scaler.transform(df), columns=df.columns)
+            X = pd.DataFrame(self.scaler.transform(X), columns=X.columns, index=X.index)
 
         # 피처 선택
-        if is_training:
-            self.feature_selector = SelectKBest(score_func=f_classif, k=min(100, df.shape[1]))
-            df = pd.DataFrame(self.feature_selector.fit_transform(df, y), index=df.index)
-            self.selected_columns = self.feature_selector.get_support(indices=True)
-        else:
-            df = pd.DataFrame(self.feature_selector.transform(df), index=df.index)
+        if is_training and y is not None:
+            print(" 주요 피처 선택...")
+            n_features = min(100, X.shape[1])
+            self.feature_selector = SelectKBest(score_func=f_classif, k=n_features)
+            X_selected = self.feature_selector.fit_transform(X, y)
+            print(f" 선택된 피처 수: {X_selected.shape[1]}")
 
-        return df, y, id_col
+            # 선택된 피처로 DataFrame 재구성
+            selected_indices = self.feature_selector.get_support(indices=True)
+            selected_feature_names = X.columns[selected_indices]
+            X = pd.DataFrame(X_selected, index=X.index, columns=selected_feature_names)
+        elif self.feature_selector is not None:
+            X_selected = self.feature_selector.transform(X)
+            selected_indices = self.feature_selector.get_support(indices=True)
+            selected_feature_names = X.columns[selected_indices]
+            X = pd.DataFrame(X_selected, index=X.index, columns=selected_feature_names)
+
+        return X, y, id_col
+
 
 def save_preprocessed_data(train_df, test_df, output_dir="../dataset"):
+    """전처리된 데이터 저장"""
+    print(" 전처리된 데이터 저장 중...")
+
     preprocessor = CreditRiskPreprocessor()
+
+    # 학습 데이터 전처리
     X_train, y_train, _ = preprocessor.preprocess(train_df, is_training=True)
+
+    # 테스트 데이터 전처리
     X_test, _, test_ids = preprocessor.preprocess(test_df, is_training=False)
 
+    # 출력 디렉토리 생성
     os.makedirs(output_dir, exist_ok=True)
 
-    # 학습 데이터 저장 (Segment 유지, ID 제거)
-    X_train['Segment'] = y_train
-    X_train.to_csv(os.path.join(output_dir, "binary_preprocessed_train.csv"), index=False)
+    # 학습 데이터 저장 (Segment 추가)
+    train_output = X_train.copy()
+    if y_train is not None:
+        train_output['Segment'] = y_train
+    train_output.to_csv(os.path.join(output_dir, "preprocessed_train.csv"), index=False)
+    print(f"  학습 데이터 저장 완료: {train_output.shape}")
 
-    # 테스트 데이터 저장 (ID 유지, Segment 제거)
+    # 테스트 데이터 저장 (ID 추가)
+    test_output = X_test.copy()
     if test_ids is not None:
-        X_test.insert(0, 'ID', test_ids.values)
-    X_test.to_csv(os.path.join(output_dir, "binary_preprocessed_test.csv"), index=False)
+        test_output.insert(0, 'ID', test_ids.values)
+    test_output.to_csv(os.path.join(output_dir, "preprocessed_test.csv"), index=False)
+    print(f"  테스트 데이터 저장 완료: {test_output.shape}")
+
+    return train_output, test_output
+
 
 def main(train_path, test_path, output_dir):
+    """메인 실행 함수"""
+    print(" 신용위험도 분류를 위한 데이터 전처리 시스템 🏦")
+
+    # 데이터 로드
+    print(f" 데이터 로드 중: {train_path}, {test_path}")
     train_df = pd.read_csv(train_path)
     test_df = pd.read_csv(test_path)
-    save_preprocessed_data(train_df, test_df, output_dir)
+    print(f"  학습 데이터: {train_df.shape}")
+    print(f"  테스트 데이터: {test_df.shape}")
 
-    # 전처리 결과 다시 로딩해서 반환
-    train_df_out = pd.read_csv(os.path.join(output_dir, "binary_preprocessed_train.csv"))
-    test_df_out = pd.read_csv(os.path.join(output_dir, "binary_preprocessed_test.csv"))
-    return train_df_out, test_df_out
+    if 'Segment' in train_df.columns:
+        print(f"  타겟 분포:\n{train_df['Segment'].value_counts()}")
+
+    # 전처리 및 저장
+    train_df_processed, test_df_processed = save_preprocessed_data(train_df, test_df, output_dir)
+
+    print(" 처리 완료!")
+    return train_df_processed, test_df_processed
+
 
 if __name__ == "__main__":
     train_path = "../dataset/card_train.csv"
