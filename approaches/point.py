@@ -9,7 +9,7 @@ from sklearn.metrics import accuracy_score, f1_score
 
 from CardClassification.utils import compute_class_weight_dict, plot_confusion_matrix
 from CardClassification.train import tune_model
-from CardClassification.dataset import AugmentedDataset
+from CardClassification.data import AugmentedDataset
 
 class PointApproach:
     """포인트 접근법 (A/B/C/D/E 5-class) - 단일 모델"""

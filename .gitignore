@@ -173,7 +173,8 @@ dacon2
 catboost_info
 stacking_results
 results
-data
+!CardClassification/data
 !CardClassification/dataset
 CardClassification\analysis
 analysis
+data

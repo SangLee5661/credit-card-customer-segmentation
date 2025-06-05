@@ -1,6 +1,6 @@
 """
 Two-Stage 앙상블 (E vs non-E → A/B/C/D)
-10-Fold Cross Validation 사용
+10-Fold Cross Validation 사용 - 데이터 리키지 수정 버전
 """
 import os
 import numpy as np
@@ -12,7 +12,7 @@ from lightgbm import LGBMClassifier
 
 from CardClassification.utils import compute_class_weight_dict, plot_confusion_matrix
 from CardClassification.train import tune_model
-from CardClassification.dataset import AugmentedDataset
+from CardClassification.data import AugmentedDataset
 
 class TwoStageEnsemble:
     """Two-Stage 앙상블 (E vs non-E → A/B/C/D)"""
@@ -27,7 +27,10 @@ class TwoStageEnsemble:
         self.fold_binary_models = {}
         self.fold_multi_models = {}
 
-        # 최종 모델
+        # 각 폴드별 성능 저장소
+        self.fold_performances = {}
+
+        # 최종 모델 (전체 훈련 데이터로 학습)
         self.binary_model = None
         self.multi_model = None
 
@@ -51,7 +54,7 @@ class TwoStageEnsemble:
 
         print(f"Two-Stage 앙상블: {len(available_folds)}개 폴드 학습 시작")
 
-        # 각 폴드별 모델 학습
+        # 각 폴드별 모델 학습 및 평가
         for fold_idx in available_folds:
             print(f"\nFold {fold_idx} 학습 중...")
 
@@ -61,10 +64,11 @@ class TwoStageEnsemble:
             # 멀티클래스 모델 학습 (A/B/C/D)
             self._train_multi_fold(fold_idx)
 
-            # 평가
-            self._evaluate_fold(fold_idx)
+            # 폴드 평가 (검증 데이터 사용)
+            performance = self._evaluate_fold(fold_idx)
+            self.fold_performances[fold_idx] = performance
 
-        # 최종 모델 학습 (테스트 데이터 사용)
+        # 최종 모델 학습 (전체 훈련 데이터 사용)
         self._train_final_models()
 
     def _train_binary_fold(self, fold_idx):
@@ -176,7 +180,7 @@ class TwoStageEnsemble:
         }
 
     def _evaluate_fold(self, fold_idx):
-        """폴드 평가"""
+        """폴드 평가 (검증 데이터 사용)"""
         print(f"  Fold {fold_idx} 평가 중...")
 
         # 검증 데이터 로드
@@ -225,19 +229,46 @@ class TwoStageEnsemble:
         save_path = os.path.join(self.output_dir, f"fold_{fold_idx}_conf_matrix.png")
         plot_confusion_matrix(y_val, y_pred, ["A", "B", "C", "D", "E"], title, save_path)
 
+        return {
+            'accuracy': acc,
+            'f1_weighted': f1,
+            'predictions': y_pred,
+            'true_labels': y_val
+        }
+
     def _train_final_models(self):
-        """최종 모델 학습 (테스트 데이터 사용)"""
+        """최종 모델 학습 (전체 훈련 데이터 사용)"""
         print("\n최종 모델 학습 중...")
 
-        # 테스트 데이터 로드
-        X_test_binary, y_test_binary = self.binary_dataset.load_test_data()
-        X_test_ts, _ = self.timeseries_dataset.load_test_data()
+        # 모든 폴드의 훈련 데이터 수집
+        all_X_train_binary = []
+        all_y_train_binary = []
+        all_X_train_ts = []
+        all_y_train_ts = []
 
-        # E vs non-E로 변환
-        y_binary = (y_test_binary == self.e_class).astype(int)
+        available_folds = list(self.fold_binary_models.keys())
 
-        # 바이너리 모델 학습
+        for fold_idx in available_folds:
+            # 바이너리 데이터
+            binary_data = self.binary_dataset.load_fold_data(fold_idx)
+            all_X_train_binary.append(binary_data['X_train_aug'])
+            all_y_train_binary.append(binary_data['y_train_aug'])
+
+            # 타임시리즈 데이터
+            ts_data = self.timeseries_dataset.load_fold_data(fold_idx)
+            all_X_train_ts.append(ts_data['X_train_aug'])
+            all_y_train_ts.append(ts_data['y_train_aug'])
+
+        # 데이터 병합
+        X_train_binary = np.vstack(all_X_train_binary)
+        y_train_binary = np.hstack(all_y_train_binary)
+        X_train_ts = np.vstack(all_X_train_ts)
+        y_train_ts = np.hstack(all_y_train_ts)
+
+        # 바이너리 모델 학습 (E vs non-E)
         print("  최종 바이너리 모델 학습 (E vs non-E)...")
+
+        y_binary = (y_train_binary == self.e_class).astype(int)
 
         if self.tune:
             # 최적 파라미터
@@ -250,7 +281,8 @@ class TwoStageEnsemble:
             lgb_params = {
                 "n_estimators": 414, "max_depth": 7, "learning_rate": 0.18871623896111128,
                 "num_leaves": 30, "feature_fraction": 0.8529234025698952,
-                "bagging_fraction": 0.8861231094501665, "random_state": 42
+                "bagging_fraction": 0.8861231094501665, "random_state": 42,
+                'verbosity': -1,
             }
         else:
             # 기본 파라미터
@@ -273,28 +305,28 @@ class TwoStageEnsemble:
         lgb_bin = LGBMClassifier(objective='binary', **lgb_params)
 
         # 각 모델 별도 학습 (가중치 적용)
-        xgb_bin.fit(X_test_binary, y_binary, sample_weight=sample_weights)
-        lgb_bin.fit(X_test_binary, y_binary, sample_weight=sample_weights)
+        xgb_bin.fit(X_train_binary, y_binary, sample_weight=sample_weights)
+        lgb_bin.fit(X_train_binary, y_binary, sample_weight=sample_weights)
 
         # 소프트 보팅 앙상블
         self.binary_model = VotingClassifier(
             estimators=[('xgb', xgb_bin), ('lgb', lgb_bin)],
             voting='soft'
         )
-        self.binary_model.fit(X_test_binary, y_binary)
+        self.binary_model.fit(X_train_binary, y_binary)
 
-        # 멀티클래스 모델 학습
+        # 멀티클래스 모델 학습 (A/B/C/D)
         print("  최종 멀티클래스 모델 학습 (A/B/C/D)...")
 
         # E 클래스 제외
-        mask = (y_test_binary != self.e_class)
-        X_test_ts_filtered = X_test_ts[mask]
-        y_test_filtered = y_test_binary[mask]
+        mask = (y_train_ts != self.e_class)
+        X_train_ts_filtered = X_train_ts[mask]
+        y_train_ts_filtered = y_train_ts[mask]
 
         if self.tune:
             # 파라미터 튜닝
-            xgb_params = tune_model(X_test_ts_filtered, y_test_filtered, "xgb", self.n_trials)
-            lgb_params = tune_model(X_test_ts_filtered, y_test_filtered, "lgbm", self.n_trials)
+            xgb_params = tune_model(X_train_ts_filtered, y_train_ts_filtered, "xgb", self.n_trials)
+            lgb_params = tune_model(X_train_ts_filtered, y_train_ts_filtered, "lgbm", self.n_trials)
         else:
             # 기본 파라미터
             xgb_params = {
@@ -308,75 +340,93 @@ class TwoStageEnsemble:
             }
 
         # 클래스 가중치 계산
-        class_weights = compute_class_weight_dict(y_test_filtered)
-        sample_weights = np.array([class_weights[yy] for yy in y_test_filtered])
+        class_weights = compute_class_weight_dict(y_train_ts_filtered)
+        sample_weights = np.array([class_weights[yy] for yy in y_train_ts_filtered])
 
         # 모델 생성
         xgb_multi = XGBClassifier(objective='multi:softprob', **xgb_params)
         lgb_multi = LGBMClassifier(objective='multiclass', **lgb_params)
 
         # 각 모델 별도 학습 (가중치 적용)
-        xgb_multi.fit(X_test_ts_filtered, y_test_filtered, sample_weight=sample_weights)
-        lgb_multi.fit(X_test_ts_filtered, y_test_filtered, sample_weight=sample_weights)
+        xgb_multi.fit(X_train_ts_filtered, y_train_ts_filtered, sample_weight=sample_weights)
+        lgb_multi.fit(X_train_ts_filtered, y_train_ts_filtered, sample_weight=sample_weights)
 
         # 소프트 보팅 앙상블
         self.multi_model = VotingClassifier(
             estimators=[('xgb', xgb_multi), ('lgb', lgb_multi)],
             voting='soft'
         )
-        self.multi_model.fit(X_test_ts_filtered, y_test_filtered)
+        self.multi_model.fit(X_train_ts_filtered, y_train_ts_filtered)
 
     def evaluate(self):
-        """최종 모델 평가"""
-        print("\n최종 모델 평가 중...")
+        """Cross-Validation 결과 종합 평가"""
+        print("\nCross-Validation 결과 종합...")
 
-        # 테스트 데이터 로드
-        X_test_binary, y_test = self.binary_dataset.load_test_data()
-        X_test_ts, _ = self.timeseries_dataset.load_test_data()
+        fold_accuracies = []
+        fold_f1_scores = []
 
-        # 바이너리 예측 (E vs non-E)
-        bin_proba = self.binary_model.predict_proba(X_test_binary)[:, 1]
-        is_e = bin_proba > self.threshold
+        for fold_idx, performance in self.fold_performances.items():
+            fold_accuracies.append(performance['accuracy'])
+            fold_f1_scores.append(performance['f1_weighted'])
 
-        # 결과 초기화 (기본값 E)
-        y_pred = np.full(len(X_test_binary), self.e_class)
+        # 평균 및 표준편차 계산
+        mean_acc = np.mean(fold_accuracies)
+        std_acc = np.std(fold_accuracies)
+        mean_f1 = np.mean(fold_f1_scores)
+        std_f1 = np.std(fold_f1_scores)
 
-        # non-E인 경우 멀티클래스 모델로 예측
-        if np.any(~is_e):
-            multi_pred = self.multi_model.predict(X_test_ts[~is_e])
-            y_pred[~is_e] = multi_pred
+        print(f"  평균 정확도: {mean_acc:.4f} ± {std_acc:.4f}")
+        print(f"  평균 F1 점수: {mean_f1:.4f} ± {std_f1:.4f}")
 
-        # 성능 평가
-        acc = accuracy_score(y_test, y_pred)
-        f1 = f1_score(y_test, y_pred, average='weighted')
+        # 전체 CV 결과를 합쳐서 혼동행렬 생성
+        all_true_labels = []
+        all_predictions = []
 
-        print(f"  정확도={acc:.4f}, F1={f1:.4f}")
+        for performance in self.fold_performances.values():
+            all_true_labels.extend(performance['true_labels'])
+            all_predictions.extend(performance['predictions'])
 
-        # 혼동행렬 시각화
-        title = "Two-Stage Ensemble"
-        save_path = os.path.join(self.output_dir, "conf_matrix.png")
-        plot_confusion_matrix(y_test, y_pred, ["A", "B", "C", "D", "E"], title, save_path)
+        # 전체 혼동행렬 시각화
+        title = "Two-Stage Ensemble - Cross Validation Results"
+        save_path = os.path.join(self.output_dir, "cv_conf_matrix.png")
+        plot_confusion_matrix(
+            np.array(all_true_labels),
+            np.array(all_predictions),
+            ["A", "B", "C", "D", "E"],
+            title,
+            save_path
+        )
 
         return {
-            'accuracy': acc,
-            'f1_weighted': f1
+            'cv_accuracy_mean': mean_acc,
+            'cv_accuracy_std': std_acc,
+            'cv_f1_mean': mean_f1,
+            'cv_f1_std': std_f1,
+            'fold_results': self.fold_performances
         }
 
-    def predict(self, X_bin, X_ts):
-        """예측 수행"""
+    def predict_on_test(self, X_bin_test, X_ts_test):
+        """테스트 데이터에 대한 예측 (리키지 없는 최종 예측)"""
+        if self.binary_model is None or self.multi_model is None:
+            raise ValueError("모델이 학습되지 않았습니다. fit() 메서드를 먼저 실행하세요.")
+
         # 바이너리 예측 (E vs non-E)
-        bin_proba = self.binary_model.predict_proba(X_bin)[:, 1]
+        bin_proba = self.binary_model.predict_proba(X_bin_test)[:, 1]
         is_e = bin_proba > self.threshold
 
         # 결과 초기화 (기본값 E)
-        results = np.full(len(X_bin), self.e_class)
+        results = np.full(len(X_bin_test), self.e_class)
 
         # non-E인 경우 멀티클래스 모델로 예측
         if np.any(~is_e):
-            multi_pred = self.multi_model.predict(X_ts[~is_e])
+            multi_pred = self.multi_model.predict(X_ts_test[~is_e])
             results[~is_e] = multi_pred
 
         return results
+
+    def predict(self, X_bin, X_ts):
+        """일반적인 예측 메서드 (하위 호환성)"""
+        return self.predict_on_test(X_bin, X_ts)
 
     def save_models(self):
         """모델 저장"""
@@ -397,6 +447,28 @@ class TwoStageEnsemble:
                 path = os.path.join(fold_dir, f"multi_{model_name}.pkl")
                 joblib.dump(model, path)
 
-        # 최종 모델 저장
-        joblib.dump(self.binary_model, os.path.join(self.output_dir, "binary_model.pkl"))
-        joblib.dump(self.multi_model, os.path.join(self.output_dir, "multi_model.pkl"))
+        # 최종 모델 저장 (전체 훈련 데이터로 학습된 모델)
+        if self.binary_model is not None:
+            joblib.dump(self.binary_model, os.path.join(self.output_dir, "final_binary_model.pkl"))
+        if self.multi_model is not None:
+            joblib.dump(self.multi_model, os.path.join(self.output_dir, "final_multi_model.pkl"))
+
+        # CV 결과 저장
+        import json
+        cv_results = self.evaluate()
+        with open(os.path.join(self.output_dir, "cv_results.json"), 'w') as f:
+            # numpy 타입을 JSON 직렬화 가능하도록 변환
+            serializable_results = {}
+            for key, value in cv_results.items():
+                if key == 'fold_results':
+                    serializable_results[key] = {
+                        str(fold): {
+                            'accuracy': float(perf['accuracy']),
+                            'f1_weighted': float(perf['f1_weighted'])
+                        }
+                        for fold, perf in value.items()
+                    }
+                else:
+                    serializable_results[key] = float(value)
+
+            json.dump(serializable_results, f, indent=2)

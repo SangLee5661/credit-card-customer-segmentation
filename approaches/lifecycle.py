@@ -11,7 +11,7 @@ from catboost import CatBoostClassifier
 
 from CardClassification.utils import compute_class_weight_dict, plot_confusion_matrix
 from CardClassification.train import tune_model
-from CardClassification.dataset import AugmentedDataset
+from CardClassification.data import AugmentedDataset
 
 
 class LifecycleApproach:
