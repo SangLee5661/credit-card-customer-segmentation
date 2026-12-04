@@ -178,3 +178,12 @@ results
 CardClassification\analysis
 analysis
 data
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+
+# 데이터·결과물
+dataset/
+results/
+*.pkl
